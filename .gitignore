@@ -249,3 +249,8 @@ Release/
 *.dSYM
 /contrib/buildsystems/out
 CMakeSettings.json
+
+/zlib_build/
+/openssl_build/
+/curl_build/
+/out/
