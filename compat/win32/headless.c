@@ -77,16 +77,22 @@ int WINAPI wWinMain(_In_ HINSTANCE instance,
 	extend_path(_wpgmptr, slash);
 
 	/* Then, add the full path of `git.exe` as argv[0] */
-	i = swprintf_s(git_command_line, size, L"%ls%.*ls\\git.exe%ls",
+	/*
+	 * _snwprintf() rather than swprintf_s(): the C runtime of Windows XP
+	 * has none of the *_s() functions. It does not terminate the string
+	 * when the output fills the buffer exactly, so that counts as too
+	 * long, too.
+	 */
+	i = _snwprintf(git_command_line, size, L"%ls%.*ls\\git.exe%ls",
 		       needs_quotes, slash, _wpgmptr, needs_quotes);
-	if (i < 0)
+	if (i < 0 || i >= size)
 		return 127; /* Too long path */
 
 	if (*command_line) {
 		/* Now, append the command-line arguments */
-		i = swprintf_s(git_command_line + i, size - i,
-			       L" %ls", command_line);
-		if (i < 0)
+		int n = _snwprintf(git_command_line + i, size - i,
+				   L" %ls", command_line);
+		if (n < 0 || n >= size - i)
 			return 127;
 	}
 

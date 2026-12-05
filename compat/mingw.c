@@ -30,6 +30,106 @@
 
 #define HCAST(type, handle) ((type)(intptr_t)handle)
 
+/*
+ * Windows XP support: functions that only exist in Windows Vista and later
+ * are looked up at run time instead of being imported, so that git.exe
+ * still loads where they are missing. Each wrapper fails with
+ * ERROR_CALL_NOT_IMPLEMENTED (ENOSYS) in that case, and the callers already
+ * cope with these functions failing.
+ *
+ * The wrappers come first and the names are redirected to them afterwards,
+ * so the rest of this file calls them under their usual names.
+ */
+#if !defined(_WIN32_WINNT) || _WIN32_WINNT < 0x0600
+typedef struct {
+	STARTUPINFOW StartupInfo;
+	LPPROC_THREAD_ATTRIBUTE_LIST lpAttributeList;
+} STARTUPINFOEXW;
+#endif
+#ifndef PROC_THREAD_ATTRIBUTE_HANDLE_LIST
+#define PROC_THREAD_ATTRIBUTE_HANDLE_LIST 0x00020002
+#endif
+#ifndef EXTENDED_STARTUPINFO_PRESENT
+#define EXTENDED_STARTUPINFO_PRESENT 0x00080000
+#endif
+
+static BOOLEAN lazy_CreateSymbolicLinkW(LPCWSTR link, LPCWSTR target,
+					DWORD flags)
+{
+	DECLARE_PROC_ADDR(kernel32.dll, BOOLEAN, APIENTRY, CreateSymbolicLinkW,
+			  LPCWSTR, LPCWSTR, DWORD);
+
+	if (!INIT_PROC_ADDR(CreateSymbolicLinkW)) {
+		SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
+		return FALSE;
+	}
+	return CreateSymbolicLinkW(link, target, flags);
+}
+
+static DWORD lazy_GetFinalPathNameByHandleW(HANDLE h, LPWSTR path, DWORD len,
+					    DWORD flags)
+{
+	DECLARE_PROC_ADDR(kernel32.dll, DWORD, WINAPI,
+			  GetFinalPathNameByHandleW, HANDLE, LPWSTR, DWORD,
+			  DWORD);
+
+	if (!INIT_PROC_ADDR(GetFinalPathNameByHandleW)) {
+		SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
+		return 0;
+	}
+	return GetFinalPathNameByHandleW(h, path, len, flags);
+}
+
+static BOOL lazy_InitializeProcThreadAttributeList(
+	LPPROC_THREAD_ATTRIBUTE_LIST list, DWORD count, DWORD flags,
+	PSIZE_T size)
+{
+	DECLARE_PROC_ADDR(kernel32.dll, BOOL, WINAPI,
+			  InitializeProcThreadAttributeList,
+			  LPPROC_THREAD_ATTRIBUTE_LIST, DWORD, DWORD, PSIZE_T);
+
+	if (!INIT_PROC_ADDR(InitializeProcThreadAttributeList)) {
+		SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
+		return FALSE;
+	}
+	return InitializeProcThreadAttributeList(list, count, flags, size);
+}
+
+static BOOL lazy_UpdateProcThreadAttribute(LPPROC_THREAD_ATTRIBUTE_LIST list,
+					   DWORD flags, DWORD_PTR attribute,
+					   PVOID value, SIZE_T size,
+					   PVOID previous, PSIZE_T return_size)
+{
+	DECLARE_PROC_ADDR(kernel32.dll, BOOL, WINAPI,
+			  UpdateProcThreadAttribute,
+			  LPPROC_THREAD_ATTRIBUTE_LIST, DWORD, DWORD_PTR, PVOID,
+			  SIZE_T, PVOID, PSIZE_T);
+
+	if (!INIT_PROC_ADDR(UpdateProcThreadAttribute)) {
+		SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
+		return FALSE;
+	}
+	return UpdateProcThreadAttribute(list, flags, attribute, value, size,
+					 previous, return_size);
+}
+
+static void lazy_DeleteProcThreadAttributeList(
+	LPPROC_THREAD_ATTRIBUTE_LIST list)
+{
+	DECLARE_PROC_ADDR(kernel32.dll, VOID, WINAPI,
+			  DeleteProcThreadAttributeList,
+			  LPPROC_THREAD_ATTRIBUTE_LIST);
+
+	if (INIT_PROC_ADDR(DeleteProcThreadAttributeList))
+		DeleteProcThreadAttributeList(list);
+}
+
+#define CreateSymbolicLinkW lazy_CreateSymbolicLinkW
+#define GetFinalPathNameByHandleW lazy_GetFinalPathNameByHandleW
+#define InitializeProcThreadAttributeList lazy_InitializeProcThreadAttributeList
+#define UpdateProcThreadAttribute lazy_UpdateProcThreadAttribute
+#define DeleteProcThreadAttributeList lazy_DeleteProcThreadAttributeList
+
 void open_in_gdb(void)
 {
 	static struct child_process cp = CHILD_PROCESS_INIT;
@@ -2036,7 +2136,11 @@ static pid_t mingw_spawnve_fd(const char *cmd, const char **argv, char **deltaen
 		CloseHandle(cons);
 	}
 	memset(&si, 0, sizeof(si));
-	si.StartupInfo.cb = sizeof(si);
+	/*
+	 * The extended size is only announced together with
+	 * EXTENDED_STARTUPINFO_PRESENT, below; Windows XP knows neither.
+	 */
+	si.StartupInfo.cb = sizeof(si.StartupInfo);
 	si.StartupInfo.hStdInput = winansi_get_osfhandle(fhin);
 	si.StartupInfo.hStdOutput = winansi_get_osfhandle(fhout);
 	si.StartupInfo.hStdError = winansi_get_osfhandle(fherr);
@@ -2126,6 +2230,7 @@ static pid_t mingw_spawnve_fd(const char *cmd, const char **argv, char **deltaen
 				      stdhandles_count * sizeof(HANDLE),
 				      NULL, NULL)) {
 		si.lpAttributeList = attr_list;
+		si.StartupInfo.cb = sizeof(si);
 		flags |= EXTENDED_STARTUPINFO_PRESENT;
 	}
 
@@ -2182,6 +2287,7 @@ static pid_t mingw_spawnve_fd(const char *cmd, const char **argv, char **deltaen
 		}
 		restrict_handle_inheritance = 0;
 		flags &= ~EXTENDED_STARTUPINFO_PRESENT;
+		si.StartupInfo.cb = sizeof(si.StartupInfo);
 		ret = CreateProcessW(*wcmd ? wcmd : NULL, wargs, NULL, NULL,
 				     TRUE, flags, wenvblk, dir ? wdir : NULL,
 				     &si.StartupInfo, &pi);

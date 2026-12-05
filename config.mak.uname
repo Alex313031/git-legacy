@@ -676,11 +676,12 @@ ifeq ($(uname_S),MINGW)
 	NO_MKDTEMP = YesPlease
 	NO_SVN_TESTS = YesPlease
 
-	# The builtin FSMonitor requires Named Pipes and Threads on Windows.
-	# These are always available, so we do not have to conditionally
-	# support it.
-	FSMONITOR_DAEMON_BACKEND = win32
-	FSMONITOR_OS_SETTINGS = win32
+	# The builtin FSMonitor is not built: its Windows backend needs
+	# CancelIoEx() and GetFileInformationByHandleEx(), which Windows XP
+	# does not have. `git fsmonitor--daemon` then reports that it is not
+	# supported on this platform; a core.fsmonitor hook still works.
+	# FSMONITOR_DAEMON_BACKEND = win32
+	# FSMONITOR_OS_SETTINGS = win32
 
 	SKIP_DASHED_BUILT_INS = YabbaDabbaDoo
 	RUNTIME_PREFIX = YesPlease
@@ -751,7 +752,10 @@ ifeq ($(uname_S),MINGW)
 	HAVE_LIBCHARSET_H = YesPlease
 	USE_GETTEXT_SCHEME = fallthrough
 	USE_LIBPCRE = YesPlease
-	USE_MIMALLOC = YesPlease
+	# mimalloc is not used: it needs fiber-local storage callbacks,
+	# BCryptGenRandom() and GetCurrentProcessorNumberEx(), none of which
+	# Windows XP has. The C runtime's allocator is used instead.
+	# USE_MIMALLOC = YesPlease
 	NO_PYTHON =
         ifeq (/mingw64,$(subst 32,64,$(prefix)))
 		# Move system config into top-level /etc/

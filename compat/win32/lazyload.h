@@ -48,6 +48,23 @@ static inline FARVOIDPROC get_proc_addr(struct proc_addr *proc)
 		proc->initialized = 1;
 		hnd = LoadLibraryExA(proc->dll, NULL,
 				     LOAD_LIBRARY_SEARCH_SYSTEM32);
+		if (!hnd && GetLastError() == ERROR_INVALID_PARAMETER) {
+			/*
+			 * Windows XP, and Vista and 7 without KB2533623, do
+			 * not know that flag and reject it. Name the system
+			 * directory explicitly there.
+			 */
+			char path[MAX_PATH];
+			UINT dir_len = GetSystemDirectoryA(path, sizeof(path));
+			size_t dll_len = strlen(proc->dll);
+
+			if (dir_len && dir_len + dll_len + 2 <= sizeof(path)) {
+				path[dir_len] = '\\';
+				memcpy(path + dir_len + 1, proc->dll,
+				       dll_len + 1);
+				hnd = LoadLibraryExA(path, NULL, 0);
+			}
+		}
 		if (hnd)
 			proc->pfunction = (FARVOIDPROC)GetProcAddress(hnd,
 							proc->function);

@@ -36,9 +36,9 @@ typedef int pthread_mutexattr_t;
  * Implement simple condition variable for Windows threads, based on ACE
  * implementation.
  *
- * See original implementation: http://bit.ly/1vkDjo
- * ACE homepage: http://www.cse.wustl.edu/~schmidt/ACE.html
- * See also: http://www.cse.wustl.edu/~schmidt/win32-cv-1.html
+ * See original implementation: https://github.com/DOCGroup/ACE_TAO/blob/master/ACE/ace/OS_NS_Thread.cpp
+ * ACE homepage: https://www.cs.wm.edu/~dcschmidt/ACE.html
+ * See also: https://web.archive.org/web/20170225035151/https://www.cse.wustl.edu/~schmidt/win32-cv-1.html
  */
 typedef struct {
 	LONG waiters;
