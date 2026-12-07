@@ -251,6 +251,7 @@ Release/
 CMakeSettings.json
 
 /zlib_build/
+/iconv_build/
 /openssl_build/
 /curl_build/
 /out/
