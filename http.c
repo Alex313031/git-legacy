@@ -5,6 +5,7 @@
 #include "hex.h"
 #include "http.h"
 #include "config.h"
+#include "exec-cmd.h"
 #include "pack.h"
 #include "run-command.h"
 #include "url.h"
@@ -1403,6 +1404,23 @@ void http_init(struct remote *remote, const char *url, int proactive_auth)
 	set_from_env(&ssl_key_type, "GIT_SSL_KEY_TYPE");
 	set_from_env(&ssl_capath, "GIT_SSL_CAPATH");
 	set_from_env(&ssl_cainfo, "GIT_SSL_CAINFO");
+
+#ifdef GIT_WINDOWS_NATIVE
+	/*
+	 * With neither http.sslCAInfo nor http.sslCAPath set, fall back on
+	 * the CA bundle that is installed with Git, wherever that is. Windows
+	 * XP's own certificate store is long out of date, and OpenSSL's
+	 * built-in default is a path on the machine that built it.
+	 */
+	if (!ssl_cainfo && !ssl_capath) {
+		char *bundle = system_path("etc/ssl/certs/ca-bundle.crt");
+
+		if (!access(bundle, R_OK))
+			ssl_cainfo = bundle;
+		else
+			free(bundle);
+	}
+#endif
 
 	set_from_env(&user_agent, "GIT_HTTP_USER_AGENT");
 

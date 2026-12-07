@@ -752,6 +752,8 @@ ifeq ($(uname_S),MINGW)
 	HAVE_LIBCHARSET_H = YesPlease
 	USE_GETTEXT_SCHEME = fallthrough
 	USE_LIBPCRE = YesPlease
+	# What libcurl needs of the C runtime and Windows XP does not have.
+	COMPAT_OBJS += compat/win32/secure-crt.o
 	# mimalloc is not used: it needs fiber-local storage callbacks,
 	# BCryptGenRandom() and GetCurrentProcessorNumberEx(), none of which
 	# Windows XP has. The C runtime's allocator is used instead.
