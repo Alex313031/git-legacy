@@ -756,8 +756,12 @@ ifeq ($(uname_S),MINGW)
 	COMPAT_OBJS += compat/win32/secure-crt.o
 	# mimalloc is not used: it needs fiber-local storage callbacks,
 	# BCryptGenRandom() and GetCurrentProcessorNumberEx(), none of which
-	# Windows XP has. The C runtime's allocator is used instead.
+	# Windows XP has. nedmalloc, which Git for Windows used before it,
+	# takes its place.
 	# USE_MIMALLOC = YesPlease
+	USE_NED_ALLOCATOR = YesPlease
+	# ... and strdup() has to follow it, for the static libraries' sake.
+	COMPAT_OBJS += compat/win32/ned-strdup.o
 	NO_PYTHON =
         ifeq (/mingw64,$(subst 32,64,$(prefix)))
 		# Move system config into top-level /etc/
