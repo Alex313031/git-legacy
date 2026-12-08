@@ -5,8 +5,8 @@
 # Cross-compiles Git for legacy Windows (XP and later) from Linux, with a
 # MinGW-w64 toolchain.
 #
-# It builds the libraries first -- zlib, libiconv, OpenSSL and libcurl, all
-# static --
+# It builds the libraries first -- zlib, libiconv, expat, PCRE2, OpenSSL and
+# libcurl, all static --
 # then Git itself against them. With --package it also runs `make install`
 # into a staging directory and zips the result. That .zip is an update for an
 # installed Git for Windows 2.10, which supplies the MSYS side -- bash, perl,
@@ -26,7 +26,7 @@
 set -u -o pipefail
 
 SCRIPTNAME=$(basename "$0")
-SCRIPTVER="1.4.0"
+SCRIPTVER="1.7.0"
 
 HERE=$( cd -- "$( dirname -- "${BASH_SOURCE[0]}" )" &> /dev/null && pwd )
 
@@ -40,6 +40,18 @@ ZLIB_URL="https://github.com/madler/zlib/releases/download/v$ZLIB_VERSION/zlib-$
 ICONV_VERSION="1.19.1"
 ICONV_SHA256="9a06844846d664d7122161700c10a64480d7c7bcead3091925a785b38c91edab"
 ICONV_URL="https://ftp.gnu.org/pub/gnu/libiconv/libiconv-$ICONV_VERSION.tar.gz"
+
+# expat, the XML parser. Only git-http-push uses it, to read what a WebDAV
+# server answers.
+EXPAT_VERSION="2.11.0"
+EXPAT_SHA256="b3e3fcbb629e4d357a9cc0af5b146b85959bcf1cefe87e529d2c0a9234be737f"
+EXPAT_URL="https://github.com/libexpat/libexpat/releases/download/R_${EXPAT_VERSION//./_}/expat-$EXPAT_VERSION.tar.gz"
+
+# PCRE2, for Perl-compatible regular expressions: git grep -P, and
+# --perl-regexp in git log.
+PCRE2_VERSION="10.49"
+PCRE2_SHA256="929f0b20e62879252a15886b06c89f1edef61a363cbd5826fb041080a5e557ae"
+PCRE2_URL="https://github.com/PCRE2Project/pcre2/releases/download/pcre2-$PCRE2_VERSION/pcre2-$PCRE2_VERSION.tar.gz"
 
 # OpenSSL: the 3.5 long-term-support series.
 OPENSSL_VERSION="3.5.10"
@@ -70,6 +82,16 @@ PUTTY_PLINK_SHA256="14a376c2b7e6319717fe18d2a98859accc0a098001c7492d64b94baf15c7
 PUTTY_PAGEANT_SHA256="2df90a454bcac2177cd59a4e9758e2a7be656ddf79d2bac5d433ab87e95f1062"
 PUTTY_PUTTYGEN_SHA256="49338c178d1d7062cacd130281fca2e60344be6f3d189039bf9913a2f126f55d"
 
+# GnuPG, as a newer gpg than the 1.4.20 of Git for Windows 2.10: one that
+# knows ed25519 keys and has an agent. Not built here either. It is GnuPG's
+# own Windows installer, unpacked. 2.4.4 is the last release whose files
+# load on Windows XP: 2.4.5 imports _putenv_s, and 2.4.6 and later the
+# process attribute list functions of Vista. 32-bit, for both packages.
+GNUPG_VERSION="2.4.4"
+GNUPG_FILE="gnupg-w32-${GNUPG_VERSION}_20240125.exe"
+GNUPG_SHA256="fada26cdee39385323d3c2f4d7befe0fa811b1dc3def9e13f50fbdc14b96572d"
+GNUPG_URL="https://gnupg.org/ftp/gcrypt/binary/$GNUPG_FILE"
+
 # The system libraries a static OpenSSL has to be followed by when linking.
 OPENSSL_SYSLIBS="-lcrypt32 -lgdi32 -lws2_32"
 
@@ -82,11 +104,14 @@ ZLIB_BUILD_PATH="$HERE/zlib_build"
 OPENSSL_BUILD_PATH="$HERE/openssl_build"
 CURL_BUILD_PATH="$HERE/curl_build"
 ICONV_BUILD_PATH="$HERE/iconv_build"
+EXPAT_BUILD_PATH="$HERE/expat_build"
+PCRE2_BUILD_PATH="$HERE/pcre2_build"
 # Where the staging directory and the .zip go.
 OUT_PATH="$HERE/out"
+# (PuTTY and GnuPG are downloaded when packaging, into out/vendor.)
 # What goes into the package without being built: install.bat and its list
-# of files to delete, the nano binaries, and the licences of the binaries
-# downloaded for it.
+# of files to delete, use_new_tools.bat, the smoke test, the nano binaries, the icon for the
+# shortcuts, and the licences of the binaries downloaded for it.
 VENDOR_PATH="$HERE/vendor"
 
 # Where the MinGW-w64 toolchains are, one directory per architecture, each
@@ -183,6 +208,18 @@ ICONV_OBJ_PATH="$ICONV_ARCH_PATH/build"
 ICONV_PREFIX="$ICONV_ARCH_PATH/prefix"
 ICONV_TARBALL="$ICONV_BUILD_PATH/libiconv-$ICONV_VERSION.tar.gz"
 
+EXPAT_ARCH_PATH="$EXPAT_BUILD_PATH/$ARCH"
+EXPAT_SRC_PATH="$EXPAT_ARCH_PATH/expat-$EXPAT_VERSION"
+EXPAT_OBJ_PATH="$EXPAT_ARCH_PATH/build"
+EXPAT_PREFIX="$EXPAT_ARCH_PATH/prefix"
+EXPAT_TARBALL="$EXPAT_BUILD_PATH/expat-$EXPAT_VERSION.tar.gz"
+
+PCRE2_ARCH_PATH="$PCRE2_BUILD_PATH/$ARCH"
+PCRE2_SRC_PATH="$PCRE2_ARCH_PATH/pcre2-$PCRE2_VERSION"
+PCRE2_OBJ_PATH="$PCRE2_ARCH_PATH/build"
+PCRE2_PREFIX="$PCRE2_ARCH_PATH/prefix"
+PCRE2_TARBALL="$PCRE2_BUILD_PATH/pcre2-$PCRE2_VERSION.tar.gz"
+
 CURL_ARCH_PATH="$CURL_BUILD_PATH/$ARCH"
 CURL_SRC_PATH="$CURL_ARCH_PATH/curl-$CURL_VERSION"
 CURL_OBJ_PATH="$CURL_ARCH_PATH/build"
@@ -192,6 +229,7 @@ CACERT_FILE="$CURL_BUILD_PATH/cacert-$CACERT_DATE.pem"
 
 STAGE_PATH="$OUT_PATH/stage-$ARCH"
 PUTTY_DL_PATH="$OUT_PATH/vendor/putty-$PUTTY_VERSION"
+GNUPG_DL_PATH="$OUT_PATH/vendor/gnupg-$GNUPG_VERSION"
 
 find_toolchain() {
   # Sets CROSS to the prefix every tool name is appended to.
@@ -237,6 +275,20 @@ fetch() {
 #    full.
 #  - libiconv is the static one built here. HAVE_LIBCHARSET_H is turned
 #    off: it only matters to the gettext code, which is not built.
+#  - expat is the static one built here, for git-http-push. Its header
+#    declares the functions as imports from a DLL unless XML_STATIC is
+#    defined, and Git's Makefile has no variable for that, so it goes in
+#    CFLAGS.
+#  - PCRE2 is the static one built here, with PCRE2_STATIC in CFLAGS for
+#    the same reason.
+#  - The commands written in perl (git svn, git send-email, ...) are built.
+#    That takes a perl on this machine, to generate them; on Windows they
+#    run with the perl of the install being updated, which is /usr/bin/perl
+#    there as well. perllibdir is where Git for Windows 2.10 keeps Git's
+#    perl modules, so that the new ones replace the old.
+#  - git-gui and gitk are built, which takes a tclsh on this machine. They
+#    are started through "wish", found on PATH at run time.
+#  - Not git-p4: there is no python in the install to run it.
 #  - None of the other optional libraries.
 #
 # -std=gnu17, because GCC 15 and later default to C23, where thread_local is
@@ -247,7 +299,7 @@ git_make() {
     MSYSTEM="$MSYSTEM_NAME" \
     CC="${CROSS}gcc" AR="${CROSS}ar" RC="${CROSS}windres -O coff" \
     STRIP="${CROSS}strip" \
-    CFLAGS="-g -O2 -Wall -std=gnu17" \
+    CFLAGS="-g -O2 -Wall -std=gnu17 -DXML_STATIC -DPCRE2_STATIC" \
     ZLIB_PATH="$ZLIB_PREFIX" \
     LAZYLOAD_LIBCURL= \
     CURL_CONFIG="$CURL_PREFIX/bin/curl-config" \
@@ -256,10 +308,14 @@ git_make() {
     OPENSSLDIR="$OPENSSL_PREFIX" \
     OPENSSL_LIBSSL="-lssl -lcrypto $OPENSSL_SYSLIBS" \
     LIB_4_CRYPTO="-L$OPENSSL_PREFIX/lib -lcrypto $OPENSSL_SYSLIBS" \
-    NO_EXPAT=1 NO_GETTEXT=1 \
+    NO_EXPAT= EXPATDIR="$EXPAT_PREFIX" \
+    NO_GETTEXT=1 \
     ICONVDIR="$ICONV_PREFIX" HAVE_LIBCHARSET_H= \
-    USE_LIBPCRE= \
-    NO_TCLTK=1 NO_PERL=1 NO_PYTHON=1 \
+    USE_LIBPCRE=YesPlease LIBPCREDIR="$PCRE2_PREFIX" \
+    NO_PERL= PERL_PATH=/usr/bin/perl \
+    perllibdir="/$PREFIX_NAME/share/perl5/site_perl" \
+    NO_TCLTK= TCLTK_PATH=wish TCL_PATH=tclsh \
+    NO_PYTHON=1 \
     INSTALL=install \
     "$@"
 }
@@ -309,6 +365,59 @@ build_iconv() {
     || error_exit "libiconv build failed, see $ICONV_ARCH_PATH/build.log"
   make -C "$ICONV_OBJ_PATH" install > "$ICONV_ARCH_PATH/install.log" 2>&1 \
     || error_exit "libiconv install failed, see $ICONV_ARCH_PATH/install.log"
+}
+
+build_expat() {
+  if [ -f "$EXPAT_PREFIX/lib/libexpat.a" ] && [ -f "$EXPAT_PREFIX/include/expat.h" ]; then
+    step "expat $EXPAT_VERSION already built for $ARCH"
+    return
+  fi
+  fetch "expat $EXPAT_VERSION" "$EXPAT_URL" "$EXPAT_TARBALL" "$EXPAT_SHA256"
+  step "Building expat $EXPAT_VERSION for $ARCH"
+  rm -rf "$EXPAT_SRC_PATH" "$EXPAT_OBJ_PATH" "$EXPAT_PREFIX"
+  mkdir -p "$EXPAT_OBJ_PATH" || error_exit "cannot create $EXPAT_OBJ_PATH"
+  tar -xzf "$EXPAT_TARBALL" -C "$EXPAT_ARCH_PATH" \
+    || error_exit "cannot unpack $EXPAT_TARBALL"
+  # The static library only: not the xmlwf program, the tests or the
+  # examples.
+  ( cd "$EXPAT_OBJ_PATH" && "$EXPAT_SRC_PATH/configure" \
+      --host="$TRIPLET" --prefix="$EXPAT_PREFIX" \
+      --disable-shared --enable-static \
+      --without-xmlwf --without-examples --without-tests --without-docbook \
+      CPPFLAGS="-D_WIN32_WINNT=$WIN32_WINNT" \
+      > "$EXPAT_ARCH_PATH/configure.log" 2>&1 ) \
+    || error_exit "expat configure failed, see $EXPAT_ARCH_PATH/configure.log"
+  make -C "$EXPAT_OBJ_PATH" -j "$JOBS" > "$EXPAT_ARCH_PATH/build.log" 2>&1 \
+    || error_exit "expat build failed, see $EXPAT_ARCH_PATH/build.log"
+  make -C "$EXPAT_OBJ_PATH" install > "$EXPAT_ARCH_PATH/install.log" 2>&1 \
+    || error_exit "expat install failed, see $EXPAT_ARCH_PATH/install.log"
+}
+
+build_pcre2() {
+  if [ -f "$PCRE2_PREFIX/lib/libpcre2-8.a" ] && [ -f "$PCRE2_PREFIX/include/pcre2.h" ]; then
+    step "PCRE2 $PCRE2_VERSION already built for $ARCH"
+    return
+  fi
+  fetch "PCRE2 $PCRE2_VERSION" "$PCRE2_URL" "$PCRE2_TARBALL" "$PCRE2_SHA256"
+  step "Building PCRE2 $PCRE2_VERSION for $ARCH"
+  rm -rf "$PCRE2_SRC_PATH" "$PCRE2_OBJ_PATH" "$PCRE2_PREFIX"
+  mkdir -p "$PCRE2_OBJ_PATH" || error_exit "cannot create $PCRE2_OBJ_PATH"
+  tar -xzf "$PCRE2_TARBALL" -C "$PCRE2_ARCH_PATH" \
+    || error_exit "cannot unpack $PCRE2_TARBALL"
+  # The 8-bit library only, which is the one Git uses, with the JIT
+  # compiler, which Git uses when it is there.
+  ( cd "$PCRE2_OBJ_PATH" && "$PCRE2_SRC_PATH/configure" \
+      --host="$TRIPLET" --prefix="$PCRE2_PREFIX" \
+      --disable-shared --enable-static \
+      --enable-pcre2-8 --disable-pcre2-16 --disable-pcre2-32 \
+      --enable-jit --disable-pcre2grep-libz --disable-pcre2grep-libbz2 \
+      CPPFLAGS="-D_WIN32_WINNT=$WIN32_WINNT" \
+      > "$PCRE2_ARCH_PATH/configure.log" 2>&1 ) \
+    || error_exit "PCRE2 configure failed, see $PCRE2_ARCH_PATH/configure.log"
+  make -C "$PCRE2_OBJ_PATH" -j "$JOBS" > "$PCRE2_ARCH_PATH/build.log" 2>&1 \
+    || error_exit "PCRE2 build failed, see $PCRE2_ARCH_PATH/build.log"
+  make -C "$PCRE2_OBJ_PATH" install > "$PCRE2_ARCH_PATH/install.log" 2>&1 \
+    || error_exit "PCRE2 install failed, see $PCRE2_ARCH_PATH/install.log"
 }
 
 build_openssl() {
@@ -385,6 +494,18 @@ build_curl() {
 }
 
 build_git() {
+  local stamp="$OUT_PATH/last-arch" last=""
+  # Both architectures build in the source tree, one at a time. Make does
+  # rebuild the objects when the compiler changes, but a resource file left
+  # from the other architecture has been seen to reach the linker; so start
+  # from clean whenever the architecture is not the one built last.
+  [ -f "$stamp" ] && last=$(cat "$stamp")
+  if [ "$last" != "$ARCH" ]; then
+    step "Cleaning Git's build products (last build: ${last:-unknown})"
+    git_make clean > /dev/null || error_exit "make clean failed"
+  fi
+  mkdir -p "$OUT_PATH" && printf '%s\n' "$ARCH" > "$stamp" \
+    || error_exit "cannot write $stamp"
   step "Building Git for $ARCH"
   git_make -j "$JOBS" all || error_exit "Git build failed"
 }
@@ -421,6 +542,15 @@ package_git() {
           "$prefix/share/git/completion/" \
     || error_exit "cannot install the completion scripts"
 
+  # The icon the Start menu shortcuts of Git for Windows 2.10 point at. Its
+  # installer creates the shortcuts but leaves the file out, so they show up
+  # without an icon. This one is what git-bash.exe 2.10 carries in its
+  # resources, so Windows XP is known to draw it: the sizes it uses are plain
+  # bitmaps. The icon in today's Git for Windows stores its small sizes as
+  # PNG, which needs Vista.
+  cp "$VENDOR_PATH/git-for-windows.ico" "$prefix/share/git/" \
+    || error_exit "cannot install git-for-windows.ico"
+
   # The CA bundle, where http.c looks for it by default -- and where Git for
   # Windows 2.10 kept its own, since that install's configuration may name
   # the old path in http.sslCAInfo.
@@ -450,6 +580,28 @@ package_git() {
     && cp "$VENDOR_PATH/putty/LICENCE" "$prefix/share/licenses/putty/" \
     || error_exit "cannot install the PuTTY licence"
 
+  # GnuPG, in a directory of its own next to mingw32: it finds its parts
+  # relative to its bin directory, and its DLLs (a zlib1.dll among them)
+  # must not replace those of the same name in mingw32/bin. The installer
+  # is an NSIS archive, which 7z unpacks. Left out: the translations, the
+  # headers and import libraries, and the uninstaller.
+  command -v 7z > /dev/null 2>&1 || error_exit "7z is needed to unpack GnuPG"
+  fetch "GnuPG $GNUPG_VERSION" "$GNUPG_URL" "$GNUPG_DL_PATH/$GNUPG_FILE" \
+    "$GNUPG_SHA256"
+  rm -rf "$GNUPG_DL_PATH/unpacked"
+  7z x -y -o"$GNUPG_DL_PATH/unpacked" "$GNUPG_DL_PATH/$GNUPG_FILE" \
+    > "$GNUPG_DL_PATH/unpack.log" 2>&1 \
+    || error_exit "cannot unpack GnuPG, see $GNUPG_DL_PATH/unpack.log"
+  [ -f "$GNUPG_DL_PATH/unpacked/bin/gpg.exe" ] \
+    || error_exit "no bin/gpg.exe in the unpacked GnuPG installer"
+  mkdir -p "$STAGE_PATH/gnupg/bin" "$STAGE_PATH/gnupg/share" \
+    && cp "$GNUPG_DL_PATH/unpacked/bin/"*.exe \
+          "$GNUPG_DL_PATH/unpacked/bin/"*.dll "$STAGE_PATH/gnupg/bin/" \
+    && cp -r "$GNUPG_DL_PATH/unpacked/share/gnupg" \
+             "$GNUPG_DL_PATH/unpacked/share/doc" "$STAGE_PATH/gnupg/share/" \
+    && cp "$GNUPG_DL_PATH/unpacked/README.txt" "$STAGE_PATH/gnupg/" \
+    || error_exit "cannot install GnuPG"
+
   # nano, as an editor newer than the vim 7.4 of Git for Windows 2.10. It
   # goes in usr/bin, which the Git launchers put on PATH. The .nanorc that
   # comes with it is only a sample: nano reads the one in the user's profile.
@@ -466,6 +618,11 @@ package_git() {
   # The installer, next to the directories it copies.
   crlf_copy "$VENDOR_PATH/install.bat" "$STAGE_PATH/install.bat"
   crlf_copy "$VENDOR_PATH/delete-list.txt" "$STAGE_PATH/delete-list.txt"
+  crlf_copy "$VENDOR_PATH/use_new_tools.bat" "$STAGE_PATH/use_new_tools.bat"
+  # The smoke test, to run from Git Bash once installed. A shell script:
+  # it keeps its LF line ends.
+  cp "$VENDOR_PATH/git_legacy_test.sh" "$STAGE_PATH/" \
+    || error_exit "cannot stage git_legacy_test.sh"
 
   version=$(sed -n 's/^GIT_VERSION = //p' "$HERE/GIT-VERSION-FILE")
   [ -n "$version" ] || error_exit "cannot read the version from GIT-VERSION-FILE"
@@ -476,7 +633,9 @@ package_git() {
   # make install hard-links the copies of git.exe; zip stores each one in
   # full, which is what a plain unzip on Windows needs anyway.
   ( cd "$STAGE_PATH" \
-      && zip -qr "$zip" install.bat delete-list.txt "$PREFIX_NAME" usr ) \
+      && zip -qr "$zip" install.bat delete-list.txt use_new_tools.bat \
+           git_legacy_test.sh \
+           "$PREFIX_NAME" usr gnupg ) \
     || error_exit "zip failed"
   printf '%s\n' "$zip"
 }
@@ -487,7 +646,8 @@ clean_all() {
   if [ -x "$CURL_PREFIX/bin/curl-config" ]; then
     git_make clean > /dev/null || error_exit "make clean failed"
   fi
-  rm -rf "$ZLIB_ARCH_PATH" "$ICONV_ARCH_PATH" "$OPENSSL_ARCH_PATH" \
+  rm -rf "$ZLIB_ARCH_PATH" "$ICONV_ARCH_PATH" "$EXPAT_ARCH_PATH" \
+    "$PCRE2_ARCH_PATH" "$OPENSSL_ARCH_PATH" \
     "$CURL_ARCH_PATH" "$STAGE_PATH"
 }
 
@@ -503,6 +663,8 @@ fi
 
 build_zlib
 build_iconv
+build_expat
+build_pcre2
 build_openssl
 build_curl
 build_git

@@ -6,8 +6,8 @@ rem on Windows XP and Vista -- with the Git built from this repository.
 rem
 rem Only the native part is replaced: the mingw32 (or mingw64) directory,
 rem which holds git.exe and what it runs. The MSYS side -- bash, perl, ssh,
-rem the launchers in cmd\ and bin\ -- stays as installed, with one addition:
-rem nano.exe in usr\bin.
+rem the launchers in cmd\ and bin\ -- stays as installed, with two additions:
+rem nano.exe in usr\bin, and GnuPG 2.4 in a gnupg directory of its own.
 rem
 rem   install.bat [/y] [directory Git is installed in]
 rem
@@ -19,7 +19,11 @@ rem What it does, in order:
 rem   1. deletes the files named in delete-list.txt, which 2.10 installed
 rem      and which would otherwise shadow the new git.exe;
 rem   2. copies the mingw32 (or mingw64) directory next to this file over
-rem      the installed one, and what is in usr into the installed usr.
+rem      the installed one, what is in usr into the installed usr, and
+rem      the gnupg directory and use_new_tools.bat next to them.
+rem
+rem Git goes on using the ssh, editor and gpg of 2.10 afterwards. The newer
+rem ones this package brings are switched on with use_new_tools.bat.
 rem
 rem There is no uninstall. To go back, install Git for Windows 2.10 again.
 rem
@@ -50,6 +54,8 @@ if exist "%SRC%mingw64\bin\git.exe" set "PFX=mingw64"
 if "%PFX%"=="" goto no_payload
 if not exist "%SRC%delete-list.txt" goto no_payload
 if not exist "%SRC%usr\bin\nano.exe" goto no_payload
+if not exist "%SRC%gnupg\bin\gpg.exe" goto no_payload
+if not exist "%SRC%use_new_tools.bat" goto no_payload
 
 rem Where Git is installed, unless it was given.
 if not "%DEST%"=="" goto have_dest
@@ -84,7 +90,8 @@ echo Installed:
 "%DEST%\%PFX%\bin\git.exe" --version
 echo.
 echo This replaces the contents of "%DEST%\%PFX%"
-echo with the Git in this package, and adds nano to "%DEST%\usr\bin".
+echo with the Git in this package, adds nano to "%DEST%\usr\bin"
+echo and GnuPG 2.4 as "%DEST%\gnupg".
 echo There is no uninstall; to go back, install Git for Windows 2.10 again.
 echo.
 echo Close every Git Bash window and anything else that is using Git first.
@@ -111,19 +118,24 @@ xcopy "%SRC%%PFX%" "%DEST%\%PFX%" /e /i /y /q /r /h
 if errorlevel 1 goto copy_failed
 xcopy "%SRC%usr" "%DEST%\usr" /e /i /y /q /r /h
 if errorlevel 1 goto copy_failed
+xcopy "%SRC%gnupg" "%DEST%\gnupg" /e /i /y /q /r /h
+if errorlevel 1 goto copy_failed
+copy /y "%SRC%use_new_tools.bat" "%DEST%\use_new_tools.bat" >nul
+if errorlevel 1 goto copy_failed
 
 echo.
 echo Now installed:
 "%DEST%\%PFX%\bin\git.exe" --version
 if errorlevel 1 goto run_failed
 echo.
-echo To use PuTTY's plink in place of the ssh.exe that came with 2.10:
-echo   git config --global core.sshCommand plink
-echo plink reads its keys from Pageant or a .ppk file, not from ~/.ssh;
-echo puttygen converts an existing key. Both are in %PFX%\bin as well.
+echo Git still uses the ssh, editor and gpg that came with 2.10. The newer
+echo ones in this package -- PuTTY's plink, nano, GnuPG 2.4 -- are installed
+echo but not switched on. To choose which of them Git should use, open
+echo   "%DEST%\use_new_tools.bat"
+echo in an editor, follow the notes in it, and run it.
 echo.
-echo To edit commit messages with nano in place of vim:
-echo   git config --global core.editor nano
+echo To check the result, open Git Bash in this directory and run:
+echo   sh git_legacy_test.sh
 echo.
 echo Done.
 endlocal
@@ -139,8 +151,8 @@ echo Usage: install.bat [/y] [directory Git is installed in]
 goto fail
 
 :no_payload
-echo The mingw32 or mingw64 directory, usr and delete-list.txt have to be
-echo next to install.bat. Unpack the whole .zip and run it from there.
+echo The mingw32 or mingw64 directory, usr, gnupg and delete-list.txt have
+echo to be next to install.bat. Unpack the whole .zip and run it from there.
 goto fail
 
 :bad_dest

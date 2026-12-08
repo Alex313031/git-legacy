@@ -18,7 +18,6 @@ libexec\git-core\git-relink
 libexec\git-core\git-stash
 libexec\git-core\git-credential-store.exe
 libexec\git-core\git-fast-import.exe
-libexec\git-core\git-http-push.exe
 libexec\git-core\git-show-index.exe
 libexec\git-core\git-upload-pack.exe
 #

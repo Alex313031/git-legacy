@@ -2541,6 +2541,7 @@ int mingw_putenv(const char *namevalue)
 	int size;
 	wchar_t *wide, *equal;
 	BOOL result;
+	DWORD err = ERROR_SUCCESS;
 
 	if (!namevalue || !*namevalue)
 		return 0;
@@ -2551,16 +2552,29 @@ int mingw_putenv(const char *namevalue)
 		die("Out of memory, (tried to allocate %u wchar_t's)", size);
 	xutftowcs(wide, namevalue, size);
 	equal = wcschr(wide, L'=');
-	if (!equal)
+	if (!equal) {
 		result = SetEnvironmentVariableW(wide, NULL);
-	else {
+		/*
+		 * Windows XP reports a failure when the variable to delete
+		 * does not exist. For unsetenv() that is a success.
+		 */
+		if (!result && GetLastError() == ERROR_ENVVAR_NOT_FOUND)
+			result = TRUE;
+	} else {
 		*equal = L'\0';
 		result = SetEnvironmentVariableW(wide, equal + 1);
 	}
+	/*
+	 * The error has to be fetched before free(): the allocator may call
+	 * functions that reset it (nedmalloc does, through TlsGetValue()),
+	 * and err_win_to_posix() treats "no error" as a bug.
+	 */
+	if (!result)
+		err = GetLastError();
 	free(wide);
 
 	if (!result)
-		errno = err_win_to_posix(GetLastError());
+		errno = err_win_to_posix(err);
 
 	return result ? 0 : -1;
 }

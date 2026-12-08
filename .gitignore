@@ -252,6 +252,8 @@ CMakeSettings.json
 
 /zlib_build/
 /iconv_build/
+/expat_build/
+/pcre2_build/
 /openssl_build/
 /curl_build/
 /out/
