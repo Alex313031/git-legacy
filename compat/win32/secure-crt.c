@@ -1,5 +1,6 @@
 /*
- * The "secure" C runtime functions (the *_s() family) that libcurl calls.
+ * The "secure" C runtime functions (the *_s() family) that libcurl, the curl
+ * program and git-credential-wincred call.
  *
  * Windows XP's msvcrt.dll has none of them, and a program that imports one
  * does not load there at all. libcurl is linked statically, and refers to
@@ -7,10 +8,11 @@
  * here. With those found in this file first, the linker never looks them up
  * in msvcrt.dll.
  *
- * Only what libcurl uses is here, with the semantics it relies on: errors are
+ * Only what those use is here, with the semantics they rely on: errors are
  * returned, the invalid parameter handler is never called.
  */
 #include <errno.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -174,6 +176,45 @@ static errno_t __cdecl legacy_freopen_s(FILE **file, const char *name,
 }
 
 /*
+ * Writes at most `count` characters, or as many as fit with `count` set to
+ * _TRUNCATE, and always terminates the result. Returns the number of
+ * characters written, or -1 when the output was cut short. Output that does
+ * not fit a buffer it was not allowed to be cut to fit leaves an empty string.
+ */
+static int __cdecl legacy_snwprintf_s(wchar_t *dst, size_t size, size_t count,
+				      const wchar_t *format, ...)
+{
+	size_t limit;
+	va_list ap;
+	int len;
+
+	if (!dst || !size || !format) {
+		errno = EINVAL;
+		return -1;
+	}
+	limit = size - 1;
+	if (count != _TRUNCATE && count < limit)
+		limit = count;
+
+	/* Does not terminate what fills the limit, and gives -1 beyond it. */
+	va_start(ap, format);
+	len = _vsnwprintf(dst, limit, format, ap);
+	va_end(ap);
+
+	if (len >= 0) {
+		dst[len] = L'\0';
+		return len;
+	}
+	if (count == _TRUNCATE || count < size) {
+		dst[limit] = L'\0';
+		return -1;
+	}
+	dst[0] = L'\0';
+	errno = ERANGE;
+	return -1;
+}
+
+/*
  * The import pointers. A reference to a dllimport function, which is how the
  * headers declare these, is a reference to such a pointer.
  */
@@ -187,3 +228,5 @@ errno_t (__cdecl *__MINGW_IMP_SYMBOL(wcstombs_s))(size_t *, char *, size_t,
 	const wchar_t *, size_t) = legacy_wcstombs_s;
 errno_t (__cdecl *__MINGW_IMP_SYMBOL(freopen_s))(FILE **, const char *,
 	const char *, FILE *) = legacy_freopen_s;
+int (__cdecl *__MINGW_IMP_SYMBOL(_snwprintf_s))(wchar_t *, size_t, size_t,
+	const wchar_t *, ...) = legacy_snwprintf_s;

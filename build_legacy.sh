@@ -7,8 +7,9 @@
 #
 # It builds the libraries first -- zlib, libiconv, expat, PCRE2, OpenSSL and
 # libcurl, all static --
-# then Git itself against them. With --package it also runs `make install`
-# into a staging directory and zips the result. That .zip is an update for an
+# then Git itself against them. With --package it also builds the HTML
+# documentation, runs `make install` into a staging directory and zips the
+# result. That .zip is an update for an
 # installed Git for Windows 2.10, which supplies the MSYS side -- bash, perl,
 # ssh -- that this script does not build. It holds the mingw32/ (or mingw64/)
 # directory, a few prebuilt tools from vendor/, and vendor/install.bat to copy
@@ -16,7 +17,9 @@
 #
 # OpenSSL is there mostly for libcurl, to give git-remote-https a TLS stack
 # that does not depend on what the Windows version offers. Git's one direct
-# use of it is in git-imap-send.
+# use of it is in git-imap-send. The curl and openssl command-line programs
+# come out of the same builds, and go into the package in place of the curl
+# 7.50 and OpenSSL 1.0.2 ones of Git for Windows 2.10.
 #
 # Nothing here needs a config.mak. Every setting is passed to make on the
 # command line, where it also overrides what config.mak.uname picks. A
@@ -26,7 +29,7 @@
 set -u -o pipefail
 
 SCRIPTNAME=$(basename "$0")
-SCRIPTVER="1.7.0"
+SCRIPTVER="1.8.1"
 
 HERE=$( cd -- "$( dirname -- "${BASH_SOURCE[0]}" )" &> /dev/null && pwd )
 
@@ -84,16 +87,26 @@ PUTTY_PUTTYGEN_SHA256="49338c178d1d7062cacd130281fca2e60344be6f3d189039bf9913a2f
 
 # GnuPG, as a newer gpg than the 1.4.20 of Git for Windows 2.10: one that
 # knows ed25519 keys and has an agent. Not built here either. It is GnuPG's
-# own Windows installer, unpacked. 2.4.4 is the last release whose files
-# load on Windows XP: 2.4.5 imports _putenv_s, and 2.4.6 and later the
-# process attribute list functions of Vista. 32-bit, for both packages.
-GNUPG_VERSION="2.4.4"
-GNUPG_FILE="gnupg-w32-${GNUPG_VERSION}_20240125.exe"
-GNUPG_SHA256="fada26cdee39385323d3c2f4d7befe0fa811b1dc3def9e13f50fbdc14b96572d"
+# own Windows installer, unpacked. 2.4.0 is the last release whose files
+# load on every system this is for: 2.4.1 to 2.4.4 (and 2.2.42 on) import
+# GetProcessDEPPolicy, which Windows XP SP3 has but Server 2003 and XP x64
+# do not; 2.4.5 imports _putenv_s, and 2.4.6 and later the process
+# attribute list functions of Vista. 32-bit, for both packages.
+GNUPG_VERSION="2.4.0"
+GNUPG_FILE="gnupg-w32-${GNUPG_VERSION}_20221216.exe"
+GNUPG_SHA256="0d4539afefaca0e0a0b0fe0d06baf207512a9520e38d680aaa90c1c57905cf48"
 GNUPG_URL="https://gnupg.org/ftp/gcrypt/binary/$GNUPG_FILE"
 
 # The system libraries a static OpenSSL has to be followed by when linking.
 OPENSSL_SYSLIBS="-lcrypt32 -lgdi32 -lws2_32"
+
+# The directory OpenSSL reads its configuration file from when nothing names
+# another, compiled into the library and with it into every program linked
+# against it. It is OpenSSL's own default for Windows: a place only an
+# administrator can write to. Left to the build, it would be a path under
+# this source tree, which on Windows names a directory on the current drive
+# that any user could create, and put an openssl.cnf into.
+OPENSSL_CONF_DIR="C:/Program Files/Common Files/SSL"
 
 # The Windows version everything is built for: 0x0501 is Windows XP. Git sets
 # this itself, in git-compat-util.h; the libraries have to be told.
@@ -110,8 +123,9 @@ PCRE2_BUILD_PATH="$HERE/pcre2_build"
 OUT_PATH="$HERE/out"
 # (PuTTY and GnuPG are downloaded when packaging, into out/vendor.)
 # What goes into the package without being built: install.bat and its list
-# of files to delete, use_new_tools.bat, the smoke test, the nano binaries, the icon for the
-# shortcuts, and the licences of the binaries downloaded for it.
+# of files to delete, use_new_tools.bat, the smoke test, the package's
+# README.txt, the nano binaries, the icon for the shortcuts, and the
+# licences of the binaries downloaded for it.
 VENDOR_PATH="$HERE/vendor"
 
 # Where the MinGW-w64 toolchains are, one directory per architecture, each
@@ -131,7 +145,8 @@ $SCRIPTNAME $SCRIPTVER -- build Git for legacy Windows
 Usage: $SCRIPTNAME [x86|x64] [options]
 
   x86 | x64        Architecture to build for. Default: x86.
-  -p, --package    Also stage an install and zip it into out/.
+  -p, --package    Also build the HTML documentation, stage an install
+                   and zip it into out/.
   -c, --clean      Remove this architecture's library builds and Git's
                    build products, then stop.
   -j N             Parallel jobs. Default: the number of CPUs ($JOBS).
@@ -226,7 +241,12 @@ CURL_OBJ_PATH="$CURL_ARCH_PATH/build"
 CURL_PREFIX="$CURL_ARCH_PATH/prefix"
 CURL_TARBALL="$CURL_BUILD_PATH/curl-$CURL_VERSION.tar.gz"
 CACERT_FILE="$CURL_BUILD_PATH/cacert-$CACERT_DATE.pem"
+# Git's replacements for C runtime functions Windows XP lacks, compiled on
+# their own for the two programs that are not linked by Git's Makefile.
+SECURE_CRT_SRC="$HERE/compat/win32/secure-crt.c"
+SECURE_CRT_OBJ="$CURL_ARCH_PATH/secure-crt.o"
 
+WINCRED_PATH="$HERE/contrib/credential/wincred"
 STAGE_PATH="$OUT_PATH/stage-$ARCH"
 PUTTY_DL_PATH="$OUT_PATH/vendor/putty-$PUTTY_VERSION"
 GNUPG_DL_PATH="$OUT_PATH/vendor/gnupg-$GNUPG_VERSION"
@@ -420,8 +440,18 @@ build_pcre2() {
     || error_exit "PCRE2 install failed, see $PCRE2_ARCH_PATH/install.log"
 }
 
+forget_linked_programs() {
+  # A library Git links statically was rebuilt. Make does not know Git's
+  # programs depend on it, so remove them and have them linked again.
+  rm -f "$HERE"/git.exe "$HERE"/git-*.exe "$HERE"/scalar.exe \
+    "$HERE"/headless-git.exe
+}
+
 build_openssl() {
-  if [ -f "$OPENSSL_PREFIX/lib/libssl.a" ] && [ -f "$OPENSSL_PREFIX/lib/libcrypto.a" ]; then
+  # openssl.exe is asked for as well: a build from before the program was
+  # part of it also has the old configuration directory, and is redone.
+  if [ -f "$OPENSSL_PREFIX/lib/libssl.a" ] && [ -f "$OPENSSL_PREFIX/lib/libcrypto.a" ] \
+      && [ -f "$OPENSSL_PREFIX/bin/openssl.exe" ]; then
     step "OpenSSL $OPENSSL_VERSION already built for $ARCH"
     return
   fi
@@ -431,28 +461,50 @@ build_openssl() {
   mkdir -p "$OPENSSL_OBJ_PATH" || error_exit "cannot create $OPENSSL_OBJ_PATH"
   tar -xzf "$OPENSSL_TARBALL" -C "$OPENSSL_ARCH_PATH" \
     || error_exit "cannot unpack $OPENSSL_TARBALL"
-  # Static libraries only, and only what a TLS client needs. The Windows
-  # version decides which APIs OpenSSL lets itself use: locks, random
-  # numbers and so on.
+  # Static libraries, with only what a TLS client needs, and the openssl
+  # program. The Windows version decides which APIs OpenSSL lets itself
+  # use: locks, random numbers and so on.
   ( cd "$OPENSSL_OBJ_PATH" && "$OPENSSL_SRC_PATH/Configure" "$OPENSSL_TARGET" \
       --cross-compile-prefix="$TRIPLET-" \
       --prefix="$OPENSSL_PREFIX" --libdir=lib \
       --openssldir="$OPENSSL_PREFIX/ssl" \
-      no-shared no-tests no-docs no-apps no-quic no-engine no-dso no-module \
+      no-shared no-tests no-docs no-quic no-engine no-dso no-module \
       no-async no-comp no-ssl3 no-dtls no-srp no-legacy no-uplink \
       -D_WIN32_WINNT="$WIN32_WINNT" \
       > "$OPENSSL_ARCH_PATH/configure.log" 2>&1 ) \
     || error_exit "OpenSSL configure failed, see $OPENSSL_ARCH_PATH/configure.log"
-  make -C "$OPENSSL_OBJ_PATH" -j "$JOBS" build_libs \
+  # build_sw is the libraries and the programs. (Naming the two targets
+  # for them side by side has make build both at once, in each other's way.)
+  #
+  # The three directories are given to make and not to Configure, which,
+  # running on Linux, would take a path starting with a drive letter for a
+  # relative one and put the prefix in front of it.
+  make -C "$OPENSSL_OBJ_PATH" -j "$JOBS" \
+      OPENSSLDIR="$OPENSSL_CONF_DIR" \
+      ENGINESDIR="$OPENSSL_CONF_DIR/engines-3" \
+      MODULESDIR="$OPENSSL_CONF_DIR/ossl-modules" \
+      build_sw \
       > "$OPENSSL_ARCH_PATH/build.log" 2>&1 \
     || error_exit "OpenSSL build failed, see $OPENSSL_ARCH_PATH/build.log"
   make -C "$OPENSSL_OBJ_PATH" install_dev \
       > "$OPENSSL_ARCH_PATH/install.log" 2>&1 \
     || error_exit "OpenSSL install failed, see $OPENSSL_ARCH_PATH/install.log"
+  # The program and its sample configuration, by hand: the install target
+  # for them would also create the configuration directory, here.
+  mkdir -p "$OPENSSL_PREFIX/bin" "$OPENSSL_PREFIX/ssl" \
+    && cp "$OPENSSL_OBJ_PATH/apps/openssl.exe" "$OPENSSL_PREFIX/bin/" \
+    && cp "$OPENSSL_SRC_PATH/apps/openssl.cnf" "$OPENSSL_PREFIX/ssl/" \
+    || error_exit "OpenSSL install failed: no openssl.exe or openssl.cnf"
+  # libcurl and curl.exe have the old library in them.
+  rm -rf "$CURL_PREFIX"
+  forget_linked_programs
 }
 
 build_curl() {
-  if [ -f "$CURL_PREFIX/lib/libcurl.a" ] && [ -x "$CURL_PREFIX/bin/curl-config" ]; then
+  # secure-crt.o is asked for as well: a build without it has a curl.exe
+  # that does not start on Windows XP, and is redone.
+  if [ -f "$CURL_PREFIX/lib/libcurl.a" ] && [ -x "$CURL_PREFIX/bin/curl-config" ] \
+      && [ -f "$CURL_PREFIX/bin/curl.exe" ] && [ -f "$SECURE_CRT_OBJ" ]; then
     step "curl $CURL_VERSION already built for $ARCH"
     return
   fi
@@ -469,6 +521,12 @@ build_curl() {
   # with opendir(), which would come from the MinGW runtime and collide
   # with the opendir() Git defines for itself.
   #
+  # The curl program is built along with the library, and shipped. It has
+  # no CA bundle compiled in either; --enable-ca-search-safe makes it look
+  # for curl-ca-bundle.crt in its own directory, and nowhere else. The
+  # default on Windows is to search the current directory and PATH as well,
+  # where a file of that name could be anybody's.
+  #
   # LIBS: the system libraries the static OpenSSL needs, which configure's
   # test for OpenSSL would otherwise fail to link without.
   ( cd "$CURL_OBJ_PATH" && "$CURL_SRC_PATH/configure" \
@@ -482,15 +540,28 @@ build_curl() {
       --disable-telnet --disable-tftp --disable-pop3 --disable-smtp \
       --disable-gopher --disable-mqtt --disable-smb --disable-ares \
       --disable-file --disable-unix-sockets --disable-websockets \
-      --disable-manual --disable-docs \
+      --disable-manual --disable-docs --enable-ca-search-safe \
       CPPFLAGS="-D_WIN32_WINNT=$WIN32_WINNT" \
       LIBS="$OPENSSL_SYSLIBS" \
       > "$CURL_ARCH_PATH/configure.log" 2>&1 ) \
     || error_exit "curl configure failed, see $CURL_ARCH_PATH/configure.log"
-  make -C "$CURL_OBJ_PATH" -j "$JOBS" > "$CURL_ARCH_PATH/build.log" 2>&1 \
+  # curl calls a few of the C runtime's *_s functions, which the msvcrt.dll
+  # of Windows XP does not have; a program importing one does not start
+  # there. Git brings replacements for the libcurl inside it
+  # (compat/win32/secure-crt.c). The curl program gets the same file, as an
+  # object on its link line: CURL_LDFLAGS_BIN is a variable of curl's
+  # makefile that only the program is linked with. Not through LIBS, which
+  # would end up in what curl-config tells Git to link, a second time.
+  "${CROSS}gcc" -O2 -Wall -D_WIN32_WINNT="$WIN32_WINNT" \
+      -c "$SECURE_CRT_SRC" -o "$SECURE_CRT_OBJ" \
+    || error_exit "cannot compile $SECURE_CRT_SRC"
+  make -C "$CURL_OBJ_PATH" -j "$JOBS" CURL_LDFLAGS_BIN="$SECURE_CRT_OBJ" \
+      > "$CURL_ARCH_PATH/build.log" 2>&1 \
     || error_exit "curl build failed, see $CURL_ARCH_PATH/build.log"
-  make -C "$CURL_OBJ_PATH" install > "$CURL_ARCH_PATH/install.log" 2>&1 \
+  make -C "$CURL_OBJ_PATH" install CURL_LDFLAGS_BIN="$SECURE_CRT_OBJ" \
+      > "$CURL_ARCH_PATH/install.log" 2>&1 \
     || error_exit "curl install failed, see $CURL_ARCH_PATH/install.log"
+  forget_linked_programs
 }
 
 build_git() {
@@ -508,6 +579,26 @@ build_git() {
     || error_exit "cannot write $stamp"
   step "Building Git for $ARCH"
   git_make -j "$JOBS" all || error_exit "Git build failed"
+
+  # The helper that keeps passwords in the Windows credential store. It is
+  # not part of Git's own build: one source file in contrib. Compiled here
+  # and not by the makefile next to it, because it needs a second file: it
+  # too calls *_s functions that Windows XP lacks (see build_curl).
+  step "Building git-credential-wincred for $ARCH"
+  "${CROSS}gcc" -g -O2 -Wall -D_WIN32_WINNT="$WIN32_WINNT" \
+      "$WINCRED_PATH/git-credential-wincred.c" "$SECURE_CRT_SRC" \
+      -o "$WINCRED_PATH/git-credential-wincred.exe" \
+    || error_exit "git-credential-wincred build failed"
+}
+
+build_docs() {
+  # The manual pages as HTML, which is what "git help <command>" opens on
+  # Windows. The same for both architectures; make only redoes what changed.
+  command -v asciidoc > /dev/null 2>&1 \
+    || error_exit "asciidoc is needed to build the documentation"
+  step "Building the HTML documentation"
+  make -C "$HERE/Documentation" -j "$JOBS" html > "$OUT_PATH/doc-html.log" 2>&1 \
+    || error_exit "documentation build failed, see $OUT_PATH/doc-html.log"
 }
 
 crlf_copy() {
@@ -517,7 +608,7 @@ crlf_copy() {
 }
 
 package_git() {
-  local version zip prefix f name sum
+  local version zip prefix f name sum bad
   prefix="$STAGE_PATH/$PREFIX_NAME"
   step "Staging install in $STAGE_PATH"
   rm -rf "$STAGE_PATH"
@@ -526,6 +617,29 @@ package_git() {
     || error_exit "make install failed, see $OUT_PATH/install-$ARCH.log"
   [ -f "$prefix/bin/git.exe" ] \
     || error_exit "no $PREFIX_NAME/bin/git.exe in the staged install"
+
+  # The HTML documentation, into share/doc/git-doc, over that of 2.10.
+  git_make DESTDIR="$STAGE_PATH" install-html \
+      >> "$OUT_PATH/install-$ARCH.log" 2>&1 \
+    || error_exit "installing the documentation failed, see $OUT_PATH/install-$ARCH.log"
+  [ -f "$prefix/share/doc/git-doc/git-switch.html" ] \
+    || error_exit "no share/doc/git-doc/git-switch.html in the staged install"
+
+  cp "$WINCRED_PATH/git-credential-wincred.exe" "$prefix/libexec/git-core/" \
+    || error_exit "cannot install git-credential-wincred.exe"
+
+  # curl and openssl, the programs, in place of the ones 2.10 has in the
+  # same directory. Both are linked statically, so the DLLs the old ones
+  # needed can go (delete-list.txt). curl's CA bundle goes next to it, under
+  # the name it looks for; openssl's sample configuration where 2.10 had
+  # its own, for whoever passes it with -config or OPENSSL_CONF.
+  fetch "CA certificates ($CACERT_DATE)" "$CACERT_URL" "$CACERT_FILE" "$CACERT_SHA256"
+  mkdir -p "$prefix/ssl" \
+    && cp "$CURL_PREFIX/bin/curl.exe" "$OPENSSL_PREFIX/bin/openssl.exe" \
+          "$prefix/bin/" \
+    && cp "$CACERT_FILE" "$prefix/bin/curl-ca-bundle.crt" \
+    && cp "$OPENSSL_PREFIX/ssl/openssl.cnf" "$prefix/ssl/openssl.cnf" \
+    || error_exit "cannot install curl.exe and openssl.exe"
 
   # With NO_PERL and NO_PYTHON, the commands written in those languages are
   # installed as stubs that only print an error. Leave them out: the install
@@ -554,7 +668,6 @@ package_git() {
   # The CA bundle, where http.c looks for it by default -- and where Git for
   # Windows 2.10 kept its own, since that install's configuration may name
   # the old path in http.sslCAInfo.
-  fetch "CA certificates ($CACERT_DATE)" "$CACERT_URL" "$CACERT_FILE" "$CACERT_SHA256"
   for f in etc/ssl/certs ssl/certs; do
     mkdir -p "$prefix/$f" && cp "$CACERT_FILE" "$prefix/$f/ca-bundle.crt" \
       || error_exit "cannot install the CA bundle"
@@ -564,6 +677,17 @@ package_git() {
   # Before the PuTTY tools are added: those stay exactly as published.
   find "$STAGE_PATH" -name '*.exe' -exec "${CROSS}strip" {} + \
     || error_exit "strip failed"
+
+  # Nothing built here may import one of the C runtime's *_s functions:
+  # Windows XP's msvcrt.dll has none, and refuses to start such a program.
+  # (Before the prebuilt programs are added, which are not ours to check.)
+  bad=$(find "$STAGE_PATH" -name '*.exe' | sort | while IFS= read -r f; do
+      "${CROSS}objdump" -p "$f" \
+        | awk -v f="${f#"$STAGE_PATH"/}" \
+            '/^\t/ && $NF ~ /^[_a-z0-9]+_s$/ { print "  " f ": " $NF }'
+    done)
+  [ -z "$bad" ] || error_exit "programs that would not start on Windows XP:
+$bad"
 
   for name in plink pageant puttygen; do
     case "$name" in
@@ -623,6 +747,8 @@ package_git() {
   # it keeps its LF line ends.
   cp "$VENDOR_PATH/git_legacy_test.sh" "$STAGE_PATH/" \
     || error_exit "cannot stage git_legacy_test.sh"
+  # For Notepad, which is what opens it on Windows XP.
+  crlf_copy "$VENDOR_PATH/README.txt" "$STAGE_PATH/README.txt"
 
   version=$(sed -n 's/^GIT_VERSION = //p' "$HERE/GIT-VERSION-FILE")
   [ -n "$version" ] || error_exit "cannot read the version from GIT-VERSION-FILE"
@@ -633,8 +759,8 @@ package_git() {
   # make install hard-links the copies of git.exe; zip stores each one in
   # full, which is what a plain unzip on Windows needs anyway.
   ( cd "$STAGE_PATH" \
-      && zip -qr "$zip" install.bat delete-list.txt use_new_tools.bat \
-           git_legacy_test.sh \
+      && zip -qr "$zip" README.txt install.bat delete-list.txt \
+           use_new_tools.bat git_legacy_test.sh \
            "$PREFIX_NAME" usr gnupg ) \
     || error_exit "zip failed"
   printf '%s\n' "$zip"
@@ -646,6 +772,7 @@ clean_all() {
   if [ -x "$CURL_PREFIX/bin/curl-config" ]; then
     git_make clean > /dev/null || error_exit "make clean failed"
   fi
+  rm -f "$WINCRED_PATH/git-credential-wincred.exe"
   rm -rf "$ZLIB_ARCH_PATH" "$ICONV_ARCH_PATH" "$EXPAT_ARCH_PATH" \
     "$PCRE2_ARCH_PATH" "$OPENSSL_ARCH_PATH" \
     "$CURL_ARCH_PATH" "$STAGE_PATH"
@@ -669,6 +796,7 @@ build_openssl
 build_curl
 build_git
 if [ "$DO_PACKAGE" -eq 1 ]; then
+  build_docs
   package_git
 fi
 

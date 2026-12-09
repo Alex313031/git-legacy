@@ -188,3 +188,32 @@ libexec\git-core\ssleay32.dll
 libexec\git-core\tcl86.dll
 libexec\git-core\tk86.dll
 libexec\git-core\zlib1.dll
+#
+# The libraries only the curl.exe and openssl.exe of 2.10 used: curl 7.50,
+# OpenSSL 1.0.2 and what they pulled in. Both programs are replaced by
+# static ones, and nothing else in the install loads these. Removed so that
+# no other program finds them on PATH either.
+bin\libcurl-4.dll
+bin\libeay32.dll
+bin\ssleay32.dll
+bin\libssh2-1.dll
+bin\libnghttp2-14.dll
+bin\libcares-2.dll
+bin\librtmp-1.dll
+bin\libmetalink-3.dll
+bin\libjansson-4.dll
+bin\libpcre-1.dll
+#
+# The engine modules of OpenSSL 1.0.2, which the new openssl.exe cannot load.
+lib\engines\4758ccaeay32.dll
+lib\engines\aepeay32.dll
+lib\engines\atallaeay32.dll
+lib\engines\capieay32.dll
+lib\engines\chileay32.dll
+lib\engines\cswifteay32.dll
+lib\engines\gmpeay32.dll
+lib\engines\gosteay32.dll
+lib\engines\nuroneay32.dll
+lib\engines\padlockeay32.dll
+lib\engines\surewareeay32.dll
+lib\engines\ubseceay32.dll

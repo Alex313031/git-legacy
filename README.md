@@ -1,3 +1,126 @@
+Git for legacy Windows
+======================
+
+Git 2.46 for Windows XP, Server 2003 and Vista.
+
+This is a fork of [Git for Windows](https://github.com/git-for-windows/git),
+on the branch `legacy`, based on `v2.46.2.windows.2`. Upstream dropped
+Windows XP after 2.10 and Vista after 2.37; this fork puts that support
+back, and builds a package that brings an installed Git for Windows 2.10.0,
+the last release that runs on those systems, up to date.
+
+Tested on Windows XP SP3 (32-bit), where the package's smoke test passes
+in full. On Server 2003 x64 everything this fork builds passes, but the
+64-bit MSYS runtime of Git for Windows 2.10 is unreliable there, with or
+without this package: now and then a pipe in a shell script delivers
+nothing, which breaks the commands of Git that are shell scripts
+(submodule, filter-branch, request-pull) at random. The 32-bit package on
+the same system does not have the problem, and is the one to use there.
+The 64-bit package passes in full on Vista x64.
+
+## What you get
+
+The package is a `.zip` holding an update for Git for Windows 2.10.0. It
+replaces the native half of that install, `mingw32/` or `mingw64/`: `git.exe`
+and everything it runs. The MSYS half (Git Bash, perl, OpenSSH, the Start
+menu entries) stays as installed, because 2.10 is the last one whose MSYS
+runtime works on Windows XP.
+
+| Part | Version | Notes |
+|---|---|---|
+| Git | 2.46.2 | with git-gui, gitk, the perl commands, bash completion, HTML manual pages |
+| OpenSSL | 3.5 (LTS) | static; TLS 1.3 on Windows XP, independent of what Windows offers |
+| curl | 8.18.0 | static; the last release that builds for Windows XP |
+| zlib, libiconv, expat, PCRE2 | 1.3.1, 1.19.1, 2.11.0, 10.49 | static |
+| `curl.exe`, `openssl.exe` | as above | in place of the curl 7.50 and OpenSSL 1.0.2 programs of 2.10 |
+| `git-credential-wincred.exe` | 2.46.2 | passwords in the Windows credential store |
+| PuTTY | 0.85 | prebuilt `plink`, `pageant`, `puttygen`: an ssh client newer than OpenSSH 7.3 |
+| GnuPG | 2.4.0 | prebuilt; the last release that loads on Windows XP and Server 2003 alike |
+| nano | 9 | prebuilt, from a fork of nano for legacy Windows |
+
+Not included, and not planned: the file system monitor (`core.fsmonitor`),
+Git LFS and git-p4. There are no translations: Git speaks English only.
+
+Installing, choosing the newer tools and checking the result are described
+in [`vendor/README.txt`](vendor/README.txt), which is also in the package.
+In short: unpack, run `install.bat` as an administrator, then
+`sh git_legacy_test.sh` from Git Bash.
+
+## What the fork changes in Git
+
+- Reverts the upstream commits that removed Windows XP and Vista support,
+  and sets the target back to Windows XP (`_WIN32_WINNT` 0x0501).
+- `compat/win32/pthread.c`: condition variables emulated for Windows
+  versions that have none of their own.
+- `compat/mingw.c`: the functions that arrived with Vista (symbolic links,
+  final path names, process attribute lists) are looked up at run time and
+  done without when missing; `unsetenv()` is fixed for Windows XP.
+- `compat/win32/lazyload.h`: loads system DLLs by full path where
+  `LoadLibraryEx()` does not know the system-directory flag yet.
+- `compat/win32/secure-crt.c`: the C runtime functions libcurl needs and
+  the `msvcrt.dll` of Windows XP does not export.
+- nedmalloc in place of mimalloc, which needs newer Windows; with
+  `compat/win32/ned-strdup.c` so that the statically linked libraries
+  allocate and free on the same heap.
+- `http.c`: falls back on the CA bundle installed with Git when the
+  configuration names none.
+- The built-in file system monitor is not built: its Windows backend needs
+  functions Windows XP does not have.
+- `build_legacy.sh` and `vendor/`: the build and the package, below.
+
+## Building
+
+The build is a cross build from Linux. Nothing is built on Windows.
+
+```sh
+./build_legacy.sh x86 --package    # or x64
+```
+
+This downloads and builds the libraries (checksums are pinned in the
+script), builds Git against them, builds the HTML documentation, and writes
+`out/git-legacy-<version>-<arch>.zip`. Without `--package` it stops after
+building Git. `--clean` removes one architecture's build products.
+
+It needs:
+
+- MinGW-w64 toolchains for `i686-w64-mingw32` and `x86_64-w64-mingw32`,
+  either on `PATH` or under `$MINGW_ROOT/i686/bin` and `$MINGW_ROOT/x64/bin`.
+  Their C runtime has to be `msvcrt.dll`, not UCRT, which Windows XP
+  does not have.
+- `make`, `curl`, `perl`, `tclsh`, `sha256sum`.
+- For `--package`: `asciidoc`, `zip` and `7z`.
+
+Do not keep a `config.mak` in the tree: every setting is passed on the
+command line, and the script refuses to run next to one.
+
+### Layout
+
+| Path | What |
+|---|---|
+| `build_legacy.sh` | the whole build |
+| `vendor/` | what goes into the package without being built here: `install.bat`, `delete-list.txt` (files of 2.10 to remove), `use_new_tools.bat`, `git_legacy_test.sh`, `README.txt`, the nano binaries |
+| `zlib_build/`, `openssl_build/`, ... | downloads and per-architecture builds of the libraries (not in git) |
+| `out/` | the staged installs and the `.zip` files (not in git) |
+
+### Testing
+
+`vendor/git_legacy_test.sh` is a smoke test for an installed package: some
+75 checks of the commands and code paths this fork touches or replaces,
+run in a scratch directory. It also runs on Linux against any git, where
+the Windows-only checks skip, which is how it is checked before it goes to
+a Windows machine. Git's own test suite (`t/`) has not been run on Windows
+XP.
+
+## Licence
+
+Git is under the GNU General Public License, version 2: see
+[COPYING](COPYING). The prebuilt programs in the package keep
+their own licences.
+
+---
+
+What follows is the README of Git for Windows, as this fork found it.
+
 Git for Windows
 ===============
 

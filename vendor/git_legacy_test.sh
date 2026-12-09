@@ -32,17 +32,21 @@
 # every repository it makes is in there, HOME points into it for the
 # duration, so the user's own .gitconfig is neither read nor written, and
 # credential helpers that would store anything are switched off. The scratch
-# directory is removed at the end.
+# directory is removed at the end. One test does reach outside it: the one
+# of git-credential-wincred keeps a made-up password for a made-up host
+# (git-legacy-test.invalid) in the Windows credential store for a moment,
+# and removes it again.
 #
 # Each test prints one line: ok, FAIL or skip. A test is skipped when what it
 # needs is not there (the network, perl, a Windows-only file), which is not a
 # failure. The exit status is 0 when nothing failed. The output of every
-# test is in the log named at the end, which is kept when something failed.
+# test is in the log named at the end, which is kept whether or not
+# something failed.
 #
 # Written for the bash 4.3 of Git for Windows 2.10. It also runs on Linux,
 # against any git, where the Windows-only tests skip.
 
-TEST_VERSION="1.4"
+TEST_VERSION="1.6"
 
 OFFLINE=0
 WITH_GUI=0
@@ -332,6 +336,23 @@ t_no_stale_files() {
       git-credential-store.exe libcurl-4.dll libeay32.dll; do
     absent "$EXEC_PATH/$f"
   done
+  # And the libraries of the curl and openssl programs of 2.10.
+  for f in libcurl-4.dll libeay32.dll ssleay32.dll libssh2-1.dll; do
+    absent "$GIT_PREFIX_DIR/bin/$f"
+  done
+}
+
+t_html_docs() {
+  # "git help <command>" opens these on Windows. switch and restore are
+  # commands 2.10 did not have: their pages are there only if the
+  # documentation is this version's.
+  d="$GIT_PREFIX_DIR/share/doc/git-doc"
+  [ -d "$d" ] || skip "no HTML documentation in this install"
+  echo "html path: $(git --html-path)"
+  present "$d/git-switch.html"
+  present "$d/git-restore.html"
+  present "$d/git.html"
+  has 'git-switch' < "$d/git-switch.html"
 }
 
 t_ca_bundle() {
@@ -929,6 +950,35 @@ t_credential_store() {
     | has '^password=secret'
 }
 
+# wincred <action>: talks to the helper the way Git does.
+wincred() {
+  printf 'protocol=https\nhost=git-legacy-test.invalid\n%s\n' "$2" \
+    | git credential-wincred "$1"
+}
+
+wincred_erase() {
+  wincred erase "" > /dev/null 2>&1 || true
+}
+
+t_credential_wincred() {
+  need_windows
+  present "$EXEC_PATH/git-credential-wincred.exe"
+  # The entry is taken out again whatever happens.
+  trap wincred_erase EXIT
+  wincred erase ""
+  wincred store "$(printf 'username=legacy-tester\npassword=not-a-real-secret')"
+  wincred get "" > got.txt
+  cat got.txt
+  tr -d '\r' < got.txt | has '^username=legacy-tester$'
+  tr -d '\r' < got.txt | has '^password=not-a-real-secret$'
+  wincred erase ""
+  wincred get "" > after.txt
+  if grep -c -e 'password=' after.txt > /dev/null; then
+    echo "the entry is still there after erase"
+    return 1
+  fi
+}
+
 t_fsmonitor_absent() {
   # The file system monitor is not built. Asking for it must do no harm.
   mkrepo r
@@ -1198,7 +1248,14 @@ gpg_remove_test_key() {
 
 t_gpg_sign() {
   [ -n "$GPG_BIN" ] || skip "no GnuPG 2 found; see --gpg"
-  "$GPG_BIN" --version | sed -n 1,2p
+  # Said in full when it does not start: a pipeline would hide the status.
+  rc=0
+  "$GPG_BIN" --version > version.txt 2>&1 || rc=$?
+  sed -n 1,2p version.txt
+  if [ "$rc" -ne 0 ]; then
+    echo "$GPG_BIN --version ended with $rc"
+    return 1
+  fi
   if [ "$REAL_KEYRING" -eq 1 ]; then
     # The user's own keyring: the key is removed again whatever happens.
     unset GNUPGHOME
@@ -1270,6 +1327,66 @@ t_putty_tools() {
   present "$GIT_PREFIX_DIR/bin/puttygen.exe"
 }
 
+t_curl_program() {
+  need_windows
+  curl="$GIT_PREFIX_DIR/bin/curl.exe"
+  present "$curl"
+  "$curl" --version
+  "$curl" --version | has '^curl 8\.'
+  "$curl" --version | has 'OpenSSL/3\.'
+  # The CA bundle it looks for, next to it.
+  present "$GIT_PREFIX_DIR/bin/curl-ca-bundle.crt"
+}
+
+t_curl_https() {
+  need_windows
+  need_network
+  curl="$GIT_PREFIX_DIR/bin/curl.exe"
+  [ -f "$curl" ] || skip "no curl.exe in this install"
+  # No --cacert: it has to find the bundle by itself.
+  tmo 90 "$curl" -sS -o page.html -w '%{http_code} %{ssl_verify_result}\n' \
+    https://github.com/ > out.txt 2>&1 || { cat out.txt; return 1; }
+  cat out.txt
+  # curl is a Windows program: its lines end in CR LF.
+  tr -d '\r' < out.txt | has '^[23][0-9][0-9] 0$'
+  # And it must refuse what git refuses.
+  if tmo 90 "$curl" -sS -o /dev/null https://expired.badssl.com/ > bad.txt 2>&1; then
+    echo "an expired certificate was accepted"
+    return 1
+  fi
+  cat bad.txt
+}
+
+t_openssl_program() {
+  need_windows
+  openssl="$GIT_PREFIX_DIR/bin/openssl.exe"
+  present "$openssl"
+  "$openssl" version -a
+  "$openssl" version | has '^OpenSSL 3\.'
+  # The directory it would read a configuration from: one only an
+  # administrator can write to, not a path left over from the build.
+  "$openssl" version -d | has 'Common Files'
+  printf 'abc' | "$openssl" dgst -sha256 > dgst.txt
+  cat dgst.txt
+  has 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad' < dgst.txt
+  "$openssl" genpkey -algorithm ed25519 -out key.pem
+  "$openssl" pkey -in key.pem -pubout | has 'BEGIN PUBLIC KEY'
+}
+
+t_openssl_s_client() {
+  need_windows
+  need_network
+  openssl="$GIT_PREFIX_DIR/bin/openssl.exe"
+  [ -f "$openssl" ] || skip "no openssl.exe in this install"
+  tmo 60 "$openssl" s_client -brief -connect github.com:443 \
+    -servername github.com \
+    -CAfile "$(winpath "$GIT_PREFIX_DIR/etc/ssl/certs/ca-bundle.crt")" \
+    > out.txt 2>&1 < /dev/null || true
+  cat out.txt
+  has 'Verification: OK' < out.txt
+  has 'Protocol version: TLSv1\.[23]' < out.txt
+}
+
 # --- run --------------------------------------------------------------------
 
 echo "Git for legacy Windows -- smoke test $TEST_VERSION"
@@ -1300,6 +1417,7 @@ run "the new programs are in place" t_new_programs
 run "no 2.10 programs left to shadow them" t_no_stale_files
 run "CA certificate bundle" t_ca_bundle
 run "icon for the Start menu shortcuts" t_shortcut_icon
+run "HTML documentation of this version" t_html_docs
 run "bash completion knows restore and switch" t_completion
 
 section "Everyday commands"
@@ -1356,6 +1474,7 @@ section "Starting other programs"
 run "hooks" t_hooks
 run "shell aliases and the editor" t_alias_editor
 run "credential-store" t_credential_store
+run "credential-wincred: store, get, erase" t_credential_wincred
 run "core.fsmonitor asked for, not built" t_fsmonitor_absent
 run "help and config listing" t_help
 run "http-push, imap-send, daemon, http-backend start" t_server_programs
@@ -1386,6 +1505,10 @@ run "sign and verify a commit and a tag (GnuPG 2)" t_gpg_sign
 section "Tools shipped with the package"
 run "nano starts" t_nano
 run "PuTTY tools" t_putty_tools
+run "curl.exe is the new one" t_curl_program
+run "curl.exe: HTTPS, with its own CA bundle" t_curl_https
+run "openssl.exe is the new one" t_openssl_program
+run "openssl.exe: s_client to github.com" t_openssl_s_client
 
 echo
 echo "  $N_OK ok, $N_FAIL failed, $N_SKIP skipped"
@@ -1393,13 +1516,11 @@ if [ "$N_FAIL" -gt 0 ]; then
   echo
   echo "Failed:$FAILED"
   echo
-  echo "Full output of every test: $LOG"
+  echo "Full output of every test: $(winpath "$LOG")"
   exit 1
 fi
 if [ "$KEEP" -eq 1 ]; then
   echo "Scratch directory kept: $SCRATCH"
-  echo "Full output of every test: $LOG"
-else
-  rm -f "$LOG"
 fi
+echo "Full output of every test: $(winpath "$LOG")"
 exit 0
