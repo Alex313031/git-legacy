@@ -81,22 +81,6 @@ call :set core.sshCommand plink
 
 
 rem ===========================================================================
-rem  Editor: nano, in place of vim 7.4
-rem ===========================================================================
-rem
-rem  What it is for: commit messages, git rebase -i, git config -e, and
-rem  anything else Git opens an editor for.
-rem
-rem  What changes for you: the editor Git starts is nano 9 (usr\bin\nano.exe),
-rem  which works both in Git Bash and in a cmd.exe window. vim is still
-rem  installed and can still be run by name.
-rem
-rem  Undo:  git config --global --unset core.editor
-rem
-call :set core.editor nano
-
-
-rem ===========================================================================
 rem  Signing: GnuPG 2.4, in place of gpg 1.4
 rem ===========================================================================
 rem
@@ -130,7 +114,7 @@ rem ===========================================================================
 echo.
 if "%FAILED%"=="1" goto some_failed
 echo Done. What is set now:
-"%GIT%" config --global --get-regexp "^(core\.sshcommand|core\.editor|gpg\.program)$"
+"%GIT%" config --global --get-regexp "^(core\.sshcommand|gpg\.program)$"
 endlocal
 exit /b 0
 

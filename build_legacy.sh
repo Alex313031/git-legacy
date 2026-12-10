@@ -124,7 +124,7 @@ OUT_PATH="$HERE/out"
 # (PuTTY and GnuPG are downloaded when packaging, into out/vendor.)
 # What goes into the package without being built: install.bat and its list
 # of files to delete, use_new_tools.bat, the smoke test, the package's
-# README.txt, the nano binaries, the icon for the shortcuts, and the
+# README.txt, the icon for the shortcuts, and the
 # licences of the binaries downloaded for it.
 VENDOR_PATH="$HERE/vendor"
 
@@ -725,19 +725,6 @@ $bad"
              "$GNUPG_DL_PATH/unpacked/share/doc" "$STAGE_PATH/gnupg/share/" \
     && cp "$GNUPG_DL_PATH/unpacked/README.txt" "$STAGE_PATH/gnupg/" \
     || error_exit "cannot install GnuPG"
-
-  # nano, as an editor newer than the vim 7.4 of Git for Windows 2.10. It
-  # goes in usr/bin, which the Git launchers put on PATH. The .nanorc that
-  # comes with it is only a sample: nano reads the one in the user's profile.
-  [ -f "$VENDOR_PATH/nano/$ARCH/nano.exe" ] \
-    || error_exit "no nano.exe in $VENDOR_PATH/nano/$ARCH"
-  mkdir -p "$STAGE_PATH/usr/bin" "$STAGE_PATH/usr/share/doc/nano" \
-    && cp "$VENDOR_PATH/nano/$ARCH/nano.exe" "$STAGE_PATH/usr/bin/" \
-    && cp "$VENDOR_PATH/nano/$ARCH/README.nano" \
-          "$STAGE_PATH/usr/share/doc/nano/" \
-    && cp "$VENDOR_PATH/nano/$ARCH/.nanorc" \
-          "$STAGE_PATH/usr/share/doc/nano/sample.nanorc" \
-    || error_exit "cannot install nano"
 
   # The installer, next to the directories it copies.
   crlf_copy "$VENDOR_PATH/install.bat" "$STAGE_PATH/install.bat"

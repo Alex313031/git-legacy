@@ -36,7 +36,6 @@ runtime works on Windows XP.
 | `git-credential-wincred.exe` | 2.46.2 | passwords in the Windows credential store |
 | PuTTY | 0.85 | prebuilt `plink`, `pageant`, `puttygen`: an ssh client newer than OpenSSH 7.3 |
 | GnuPG | 2.4.0 | prebuilt; the last release that loads on Windows XP and Server 2003 alike |
-| nano | 9 | prebuilt, from a fork of nano for legacy Windows |
 
 Not included, and not planned: the file system monitor (`core.fsmonitor`),
 Git LFS and git-p4. There are no translations: Git speaks English only.
@@ -98,7 +97,7 @@ command line, and the script refuses to run next to one.
 | Path | What |
 |---|---|
 | `build_legacy.sh` | the whole build |
-| `vendor/` | what goes into the package without being built here: `install.bat`, `delete-list.txt` (files of 2.10 to remove), `use_new_tools.bat`, `git_legacy_test.sh`, `README.txt`, the nano binaries |
+| `vendor/` | what goes into the package without being built here: `install.bat`, `delete-list.txt` (files of 2.10 to remove), `use_new_tools.bat`, `git_legacy_test.sh`, `README.txt` |
 | `zlib_build/`, `openssl_build/`, ... | downloads and per-architecture builds of the libraries (not in git) |
 | `out/` | the staged installs and the `.zip` files (not in git) |
 

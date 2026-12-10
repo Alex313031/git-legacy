@@ -1312,13 +1312,6 @@ t_gpg_sign() {
 
 # --- the tools shipped with the package -------------------------------------
 
-t_nano() {
-  need_cmd nano
-  tmo 20 nano --version > out.txt 2>&1 || { cat out.txt; return 1; }
-  cat out.txt
-  grep -i -c -e 'nano' out.txt > /dev/null
-}
-
 t_putty_tools() {
   need_windows
   need_cmd plink
@@ -1503,7 +1496,6 @@ section "Signing"
 run "sign and verify a commit and a tag (GnuPG 2)" t_gpg_sign
 
 section "Tools shipped with the package"
-run "nano starts" t_nano
 run "PuTTY tools" t_putty_tools
 run "curl.exe is the new one" t_curl_program
 run "curl.exe: HTTPS, with its own CA bundle" t_curl_https

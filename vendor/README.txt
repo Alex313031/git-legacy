@@ -60,7 +60,6 @@ Prebuilt, added next to it:
                 an ssh client newer than the OpenSSH 7.3 of 2.10
   GnuPG 2.4.0   in a directory of its own, gnupg: knows ed25519 keys,
                 has an agent
-  nano 9        usr\bin\nano.exe: an editor, in place of vim 7.4
 
 (In the x64 package, read mingw64 for mingw32.)
 
@@ -71,7 +70,7 @@ and translations -- Git speaks English only.
 Choosing the newer tools
 ------------------------
 
-After install.bat, Git still uses the ssh, the editor and the gpg that came
+After install.bat, Git still uses the ssh and the gpg that came
 with 2.10: switching would change how things you may have set up behave
 (your ssh keys, for one). The newer ones are there, but each is a choice.
 
