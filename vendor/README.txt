@@ -50,7 +50,7 @@ Built from source, for Windows XP, linked statically:
   TLS           OpenSSL 3.5, with TLS 1.3; the list of certificate
                 authorities is Mozilla's, in mingw32\etc\ssl\certs
   HTTP          curl 8.18
-  Also          zlib 1.3.1, libiconv 1.19, expat 2.11, PCRE2 10.49
+  Also          zlib 1.3.2, libiconv 1.19, expat 2.11, PCRE2 10.49
   curl.exe,     the command-line programs of the same curl and OpenSSL, in
   openssl.exe   place of the old ones in mingw32\bin
 

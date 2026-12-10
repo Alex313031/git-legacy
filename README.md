@@ -31,7 +31,7 @@ runtime works on Windows XP.
 | Git | 2.46.2 | with git-gui, gitk, the perl commands, bash completion, HTML manual pages |
 | OpenSSL | 3.5 (LTS) | static; TLS 1.3 on Windows XP, independent of what Windows offers |
 | curl | 8.18.0 | static; the last release that builds for Windows XP |
-| zlib, libiconv, expat, PCRE2 | 1.3.1, 1.19.1, 2.11.0, 10.49 | static |
+| zlib, libiconv, expat, PCRE2 | 1.3.2, 1.19.1, 2.11.0, 10.49 | static |
 | `curl.exe`, `openssl.exe` | as above | in place of the curl 7.50 and OpenSSL 1.0.2 programs of 2.10 |
 | `git-credential-wincred.exe` | 2.46.2 | passwords in the Windows credential store |
 | PuTTY | 0.85 | prebuilt `plink`, `pageant`, `puttygen`: an ssh client newer than OpenSSH 7.3 |
@@ -73,12 +73,14 @@ The build is a cross build from Linux. Nothing is built on Windows.
 
 ```sh
 ./build_legacy.sh x86 --package    # or x64
+./build_legacy.sh --all            # both, one after the other, packaged
 ```
 
 This downloads and builds the libraries (checksums are pinned in the
 script), builds Git against them, builds the HTML documentation, and writes
 `out/git-legacy-<version>-<arch>.zip`. Without `--package` it stops after
-building Git. `--clean` removes one architecture's build products.
+building Git. `--clean` removes one architecture's build products, or
+both with `--all`.
 
 It needs:
 

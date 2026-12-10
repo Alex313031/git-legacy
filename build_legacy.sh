@@ -7,7 +7,8 @@
 #
 # It builds the libraries first -- zlib, libiconv, expat, PCRE2, OpenSSL and
 # libcurl, all static --
-# then Git itself against them. With --package it also builds the HTML
+# then Git itself against them, for one architecture; --all does the whole
+# thing for both, packages included. With --package it also builds the HTML
 # documentation, runs `make install` into a staging directory and zips the
 # result. That .zip is an update for an
 # installed Git for Windows 2.10, which supplies the MSYS side -- bash, perl,
@@ -29,13 +30,13 @@
 set -u -o pipefail
 
 SCRIPTNAME=$(basename "$0")
-SCRIPTVER="1.8.1"
+SCRIPTVER="1.8.2"
 
 HERE=$( cd -- "$( dirname -- "${BASH_SOURCE[0]}" )" &> /dev/null && pwd )
 
 # zlib release to build, and the checksum of its tarball.
-ZLIB_VERSION="1.3.1"
-ZLIB_SHA256="9a93b2b7dfdac77ceba5a558a580e74667dd6fede4585b91eefb60f03b72df23"
+ZLIB_VERSION="1.3.2"
+ZLIB_SHA256="bb329a0a2cd0274d05519d61c667c062e06990d72e125ee2dfa8de64f0119d16"
 ZLIB_URL="https://github.com/madler/zlib/releases/download/v$ZLIB_VERSION/zlib-$ZLIB_VERSION.tar.gz"
 
 # GNU libiconv, for converting between character encodings: commit messages
@@ -135,6 +136,8 @@ MINGW_ROOT="${MINGW_ROOT:-$HOME/bin/WIN32/gn-legacy/tools/mingw/linux}"
 
 ARCH="x86"
 JOBS=$(nproc 2>/dev/null || echo 4)
+ARCH_GIVEN=""
+DO_ALL=0
 DO_PACKAGE=0
 DO_CLEAN=0
 
@@ -143,8 +146,11 @@ usage() {
 $SCRIPTNAME $SCRIPTVER -- build Git for legacy Windows
 
 Usage: $SCRIPTNAME [x86|x64] [options]
+       $SCRIPTNAME --all [options]
 
   x86 | x64        Architecture to build for. Default: x86.
+  -a, --all        Everything: build and package x86, then x64. With
+                   --clean, clean both instead.
   -p, --package    Also build the HTML documentation, stage an install
                    and zip it into out/.
   -c, --clean      Remove this architecture's library builds and Git's
@@ -169,7 +175,8 @@ step() {
 
 while [ $# -gt 0 ]; do
   case "$1" in
-    x86|x64) ARCH="$1" ;;
+    x86|x64) ARCH="$1"; ARCH_GIVEN="$1" ;;
+    -a|--all) DO_ALL=1 ;;
     -p|--package) DO_PACKAGE=1 ;;
     -c|--clean) DO_CLEAN=1 ;;
     -j) shift; [ $# -gt 0 ] || error_exit "-j needs a number"; JOBS="$1" ;;
@@ -183,6 +190,29 @@ done
 case "$JOBS" in
   ''|*[!0-9]*) error_exit "-j needs a number, got '$JOBS'" ;;
 esac
+
+# --all: one run of this script per architecture, each as if it had been
+# started by hand. They cannot share a run: both build Git in the source
+# tree, and everything below is set up for a single architecture.
+if [ "$DO_ALL" -eq 1 ]; then
+  [ -z "$ARCH_GIVEN" ] \
+    || error_exit "--all is both architectures; leave out $ARCH_GIVEN"
+  if [ "$DO_CLEAN" -eq 1 ]; then
+    all_mode="--clean"
+  else
+    all_mode="--package"
+  fi
+  for all_arch in x86 x64; do
+    bash "$HERE/$SCRIPTNAME" "$all_arch" "$all_mode" -j "$JOBS" \
+      || error_exit "$all_arch failed; x64 is only started after x86"
+  done
+  if [ "$DO_CLEAN" -eq 0 ]; then
+    step "Done: both architectures"
+    ls -1 "$OUT_PATH"/git-legacy-"$(sed -n 's/^GIT_VERSION = //p' \
+      "$HERE/GIT-VERSION-FILE")"-x{86,64}.zip
+  fi
+  exit 0
+fi
 
 # Per-architecture names. MSYSTEM is what config.mak.uname keys the install
 # prefix and the entry point on; uname_M is what it would have read from
@@ -748,7 +778,7 @@ $bad"
   ( cd "$STAGE_PATH" \
       && zip -qr "$zip" README.txt install.bat delete-list.txt \
            use_new_tools.bat git_legacy_test.sh \
-           "$PREFIX_NAME" usr gnupg ) \
+           "$PREFIX_NAME" gnupg ) \
     || error_exit "zip failed"
   printf '%s\n' "$zip"
 }
